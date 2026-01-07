@@ -71,7 +71,7 @@ hook.Add("PostGamemodeLoaded","luctus_aktensystem",function()
                 `creatorName` TEXT NOT NULL,
                 `creatorSID` VARCHAR(64) NOT NULL,
                 `summary` TEXT NOT NULL,
-                `fulltext` LONGTEXT NOT NULL,
+                `fulltext` TEXT NOT NULL,
                 `active` TINYINT(1) NOT NULL DEFAULT 1,
                 PRIMARY KEY (`id`),
                 INDEX (`plySID`),
