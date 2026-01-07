@@ -62,21 +62,21 @@ hook.Add("PostGamemodeLoaded","luctus_aktensystem",function()
 
     function luctus_aktensys_db:onConnected()
         local createQuery = [[
-            CREATE TABLE IF NOT EXISTS luctus_aktensys (
-                id INT NOT NULL AUTO_INCREMENT,
-                date DATETIME NOT NULL,
-                plySID VARCHAR(64) NOT NULL,
-                plyName TEXT NOT NULL,
-                plyJobc TEXT NOT NULL,
-                creatorName TEXT NOT NULL,
-                creatorSID VARCHAR(64) NOT NULL,
-                summary TEXT NOT NULL,
-                fulltext LONGTEXT NOT NULL,
-                active TINYINT(1) NOT NULL DEFAULT 1,
-                PRIMARY KEY (id),
-                INDEX (plySID),
-                INDEX (creatorSID),
-                INDEX (active)
+            CREATE TABLE IF NOT EXISTS `luctus_aktensys` (
+                `id` INT NOT NULL AUTO_INCREMENT,
+                `date` DATETIME NOT NULL,
+                `plySID` VARCHAR(64) NOT NULL,
+                `plyName` TEXT NOT NULL,
+                `plyJobc` TEXT NOT NULL,
+                `creatorName` TEXT NOT NULL,
+                `creatorSID` VARCHAR(64) NOT NULL,
+                `summary` TEXT NOT NULL,
+                `fulltext` LONGTEXT NOT NULL,
+                `active` TINYINT(1) NOT NULL DEFAULT 1,
+                PRIMARY KEY (`id`),
+                INDEX (`plySID`),
+                INDEX (`creatorSID`),
+                INDEX (`active`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
         ]]
         LuctusAktensysDBQuery(createQuery)
@@ -92,7 +92,7 @@ end)
 function LuctusAktensysGetReport(rowid, callback, onError)
     local rid = tonumber(rowid) or 0
     local query = string.format(
-        "SELECT id AS rowid, date, plySID, plyName, plyJobc, creatorName, creatorSID, summary, fulltext, active FROM luctus_aktensys WHERE active=1 AND id=%d LIMIT 1",
+        "SELECT `id` AS rowid, `date`, `plySID`, `plyName`, `plyJobc`, `creatorName`, `creatorSID`, `summary`, `fulltext`, `active` FROM `luctus_aktensys` WHERE `active`=1 AND `id`=%d LIMIT 1",
         rid
     )
     LuctusAktensysDBQuery(query, function(data)
@@ -106,7 +106,7 @@ function LuctusAktensysGetPly(steamid,jobcommand, callback, onError)
         jsql = " AND plyJobc='"..LuctusAktensysDBEscape(jobcommand).."'"
     end
     local query = string.format(
-        "SELECT id AS rowid, date, plyName, plyJobc, creatorName, creatorSID, summary FROM luctus_aktensys WHERE plySID='%s'%s AND active=1 ORDER BY date DESC",
+        "SELECT `id` AS rowid, `date`, `plyName`, `plyJobc`, `creatorName`, `creatorSID`, `summary` FROM `luctus_aktensys` WHERE `plySID`='%s'%s AND `active`=1 ORDER BY `date` DESC",
         LuctusAktensysDBEscape(steamid),
         jsql
     )
@@ -117,7 +117,7 @@ end
 
 function LuctusAktensysSaveReport(creator, pSID, pName, pJob, summary, fulltext, callback)
     local query = string.format(
-        "INSERT INTO luctus_aktensys (date, plySID, plyName, plyJobc, creatorName, creatorSID, summary, fulltext, active) VALUES (NOW(), '%s', '%s', '%s', '%s', '%s', '%s', '%s', 1)",
+        "INSERT INTO `luctus_aktensys` (`date`, `plySID`, `plyName`, `plyJobc`, `creatorName`, `creatorSID`, `summary`, `fulltext`, `active`) VALUES (NOW(), '%s', '%s', '%s', '%s', '%s', '%s', '%s', 1)",
         LuctusAktensysDBEscape(pSID),
         LuctusAktensysDBEscape(pName),
         LuctusAktensysDBEscape(pJob),
@@ -137,7 +137,7 @@ end
 function LuctusAktensysEditReport(rowid,newtext, callback)
     local rid = tonumber(rowid) or 0
     local query = string.format(
-        "UPDATE luctus_aktensys SET fulltext=CONCAT(fulltext, '%s') WHERE id=%d",
+        "UPDATE `luctus_aktensys` SET `fulltext`=CONCAT(`fulltext`, '%s') WHERE `id`=%d",
         LuctusAktensysDBEscape(newtext),
         rid
     )
@@ -151,7 +151,7 @@ end
 function LuctusAktensysDeleteReport(ply, rowid, callback)
     if rowid < 1 then return end
     local rid = tonumber(rowid) or 0
-    local query = string.format("UPDATE luctus_aktensys SET active = 0 WHERE id=%d", rid)
+    local query = string.format("UPDATE `luctus_aktensys` SET `active` = 0 WHERE `id`=%d", rid)
     LuctusAktensysDBQuery(query, function()
         hook.Run("LuctusAktensysDeleted",ply,rowid)
         if callback then callback("Successfully deleted report!") end
@@ -163,7 +163,7 @@ end
 function LuctusAktensysOwnsReport(ply,rowid, callback)
     local rid = tonumber(rowid) or 0
     local query = string.format(
-        "SELECT id FROM luctus_aktensys WHERE id=%d AND creatorSID='%s' LIMIT 1",
+        "SELECT `id` FROM `luctus_aktensys` WHERE `id`=%d AND `creatorSID`='%s' LIMIT 1",
         rid,
         LuctusAktensysDBEscape(ply:SteamID())
     )
