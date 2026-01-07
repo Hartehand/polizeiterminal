@@ -8,80 +8,171 @@ util.AddNetworkString("luctus_aktensys_save")
 util.AddNetworkString("luctus_aktensys_edit")
 util.AddNetworkString("luctus_aktensys_delete")
 
+require("mysqloo")
+
+LUCTUS_AKTENSYS_MYSQL = LUCTUS_AKTENSYS_MYSQL or {
+    host = "127.0.0.1",
+    port = 3306,
+    database = "gmod",
+    username = "gmod",
+    password = "",
+    socket = nil,
+}
+
+local luctus_aktensys_db
+
+local function LuctusAktensysDBReady()
+    return luctus_aktensys_db and luctus_aktensys_db:status() == mysqloo.DATABASE_CONNECTED
+end
+
+local function LuctusAktensysDBQuery(query, onSuccess, onError)
+    if not LuctusAktensysDBReady() then
+        local err = "MySQL connection not ready."
+        ErrorNoHaltWithStack(err)
+        if onError then onError(err) end
+        return
+    end
+    local q = luctus_aktensys_db:query(query)
+    function q:onSuccess(data)
+        if onSuccess then onSuccess(data) end
+    end
+    function q:onError(err)
+        ErrorNoHaltWithStack(err)
+        if onError then onError(err) end
+    end
+    q:start()
+end
+
+local function LuctusAktensysDBEscape(value)
+    if not luctus_aktensys_db then
+        return tostring(value or "")
+    end
+    return luctus_aktensys_db:escape(tostring(value or ""))
+end
+
 hook.Add("PostGamemodeLoaded","luctus_aktensystem",function()
-    local res = sql.Query("CREATE TABLE IF NOT EXISTS luctus_aktensys(date DATETIME, plySID TEXT, plyName TEXT, plyJobc TEXT, creatorName TEXT, creatorSID TEXT, summary TEXT, fulltext TEXT, active INT)")
-    if res == false then ErrorNoHaltWithStack(sql.LastError()) end
+    luctus_aktensys_db = mysqloo.connect(
+        LUCTUS_AKTENSYS_MYSQL.host,
+        LUCTUS_AKTENSYS_MYSQL.username,
+        LUCTUS_AKTENSYS_MYSQL.password,
+        LUCTUS_AKTENSYS_MYSQL.database,
+        LUCTUS_AKTENSYS_MYSQL.port,
+        LUCTUS_AKTENSYS_MYSQL.socket
+    )
+
+    function luctus_aktensys_db:onConnected()
+        local createQuery = [[
+            CREATE TABLE IF NOT EXISTS `luctus_aktensys` (
+                `id` INT NOT NULL AUTO_INCREMENT,
+                `date` DATETIME NOT NULL,
+                `plySID` VARCHAR(64) NOT NULL,
+                `plyName` TEXT NOT NULL,
+                `plyJobc` TEXT NOT NULL,
+                `creatorName` TEXT NOT NULL,
+                `creatorSID` VARCHAR(64) NOT NULL,
+                `summary` TEXT NOT NULL,
+                `fulltext` TEXT NOT NULL,
+                `active` TINYINT(1) NOT NULL DEFAULT 1,
+                PRIMARY KEY (`id`),
+                INDEX (`plySID`),
+                INDEX (`creatorSID`),
+                INDEX (`active`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ]]
+        LuctusAktensysDBQuery(createQuery)
+    end
+
+    function luctus_aktensys_db:onConnectionFailed(err)
+        ErrorNoHaltWithStack(err)
+    end
+
+    luctus_aktensys_db:connect()
 end)
 
-function LuctusAktensysGetReport(rowid)
-    local ret = sql.QueryRow("SELECT rowid,* FROM luctus_aktensys WHERE active=1 AND rowid = "..rowid)
-    if ret == false then
-        ErrorNoHaltWithStack(sql.LastError())
-        return {}
-    end
-    if ret then
-        return ret
-    end
-    return {}
+function LuctusAktensysGetReport(rowid, callback, onError)
+    local rid = tonumber(rowid) or 0
+    local query = string.format(
+        "SELECT `id` AS rowid, `date`, `plySID`, `plyName`, `plyJobc`, `creatorName`, `creatorSID`, `summary`, `fulltext`, `active` FROM `luctus_aktensys` WHERE `active`=1 AND `id`=%d LIMIT 1",
+        rid
+    )
+    LuctusAktensysDBQuery(query, function(data)
+        callback((data and data[1]) or {})
+    end, onError)
 end
 
-function LuctusAktensysGetPly(steamid,jobcommand)
+function LuctusAktensysGetPly(steamid,jobcommand, callback, onError)
     local jsql = ""
     if jobcommand and jobcommand ~= "" then
-        jsql = " AND plyJobc="..sql.SQLStr(jobcommand)
+        jsql = " AND plyJobc='"..LuctusAktensysDBEscape(jobcommand).."'"
     end
-    local ret = sql.Query("SELECT rowid,date,plyName,plyJobc,creatorName,creatorSID,summary FROM luctus_aktensys WHERE plySID = "..sql.SQLStr(steamid)..jsql.." AND active=1 ORDER BY date DESC")
-    if ret == false then
-        ErrorNoHaltWithStack(sql.LastError())
-        return {}
-    end
-    if ret then
-        return ret
-    end
-    return {}
+    local query = string.format(
+        "SELECT `id` AS rowid, `date`, `plyName`, `plyJobc`, `creatorName`, `creatorSID`, `summary` FROM `luctus_aktensys` WHERE `plySID`='%s'%s AND `active`=1 ORDER BY `date` DESC",
+        LuctusAktensysDBEscape(steamid),
+        jsql
+    )
+    LuctusAktensysDBQuery(query, function(data)
+        callback(data or {})
+    end, onError)
 end
 
-function LuctusAktensysSaveReport(creator, pSID, pName, pJob, summary, fulltext)
-    local res = sql.Query("INSERT INTO luctus_aktensys VALUES( datetime('now') , "..SQLStr(pSID)..", "..SQLStr(pName)..", "..SQLStr(pJob)..", "..SQLStr(creator:Nick())..", "..SQLStr(creator:SteamID())..", "..SQLStr(summary)..", "..SQLStr(fulltext)..",1)")
-    hook.Run("LuctusAktensysCreated",creator,pSID,pName,pJob,summary)
-    if res == false then
-        ErrorNoHaltWithStack(sql.LastError())
-        return "ERROR SAVING REPORT!"
-    end
-    return "Successfully saved the report!"
+function LuctusAktensysSaveReport(creator, pSID, pName, pJob, summary, fulltext, callback)
+    local query = string.format(
+        "INSERT INTO `luctus_aktensys` (`date`, `plySID`, `plyName`, `plyJobc`, `creatorName`, `creatorSID`, `summary`, `fulltext`, `active`) VALUES (NOW(), '%s', '%s', '%s', '%s', '%s', '%s', '%s', 1)",
+        LuctusAktensysDBEscape(pSID),
+        LuctusAktensysDBEscape(pName),
+        LuctusAktensysDBEscape(pJob),
+        LuctusAktensysDBEscape(creator:Nick()),
+        LuctusAktensysDBEscape(creator:SteamID()),
+        LuctusAktensysDBEscape(summary),
+        LuctusAktensysDBEscape(fulltext)
+    )
+    LuctusAktensysDBQuery(query, function()
+        hook.Run("LuctusAktensysCreated",creator,pSID,pName,pJob,summary)
+        if callback then callback("Successfully saved the report!") end
+    end, function()
+        if callback then callback("ERROR SAVING REPORT!") end
+    end)
 end
 
-function LuctusAktensysEditReport(rowid,newtext)
-    local res = sql.Query("UPDATE luctus_aktensys SET fulltext=fulltext||"..sql.SQLStr(newtext).." WHERE rowid = "..rowid)
-    if res == false then
-        ErrorNoHaltWithStack(sql.LastError())
-        return "ERROR EDITING REPORT!"
-    end
-    return "Successfully added to the report!"
+function LuctusAktensysEditReport(rowid,newtext, callback)
+    local rid = tonumber(rowid) or 0
+    local query = string.format(
+        "UPDATE `luctus_aktensys` SET `fulltext`=CONCAT(`fulltext`, '%s') WHERE `id`=%d",
+        LuctusAktensysDBEscape(newtext),
+        rid
+    )
+    LuctusAktensysDBQuery(query, function()
+        if callback then callback("Successfully added to the report!") end
+    end, function()
+        if callback then callback("ERROR EDITING REPORT!") end
+    end)
 end
 
-function LuctusAktensysDeleteReport(rowid)
+function LuctusAktensysDeleteReport(ply, rowid, callback)
     if rowid < 1 then return end
-    local res = sql.Query("UPDATE luctus_aktensys SET active = 0 WHERE rowid = "..rowid)
-    hook.Run("LuctusAktensysDeleted",ply,rowid)
-    if res == false then
-        ErrorNoHaltWithStack(sql.LastError())
-        return "ERROR DELETING REPORT!"
-    end
-    return "Successfully deleted report!"
+    local rid = tonumber(rowid) or 0
+    local query = string.format("UPDATE `luctus_aktensys` SET `active` = 0 WHERE `id`=%d", rid)
+    LuctusAktensysDBQuery(query, function()
+        hook.Run("LuctusAktensysDeleted",ply,rowid)
+        if callback then callback("Successfully deleted report!") end
+    end, function()
+        if callback then callback("ERROR DELETING REPORT!") end
+    end)
 end
 
-function LuctusAktensysOwnsReport(ply,rowid)
-    local res = sql.QueryValue("SELECT rowid FROM luctus_aktensys WHERE rowid="..rowid.." AND creatorSID="..sql.SQLStr(ply:SteamID()))
-    if res == false then
-        ErrorNoHaltWithStack(sql.LastError())
-        return false
-    end
-    if not res then return false end
-    if tonumber(res) == tonumber(rowid) then
-        return true
-    end
-    return false
+function LuctusAktensysOwnsReport(ply,rowid, callback)
+    local rid = tonumber(rowid) or 0
+    local query = string.format(
+        "SELECT `id` FROM `luctus_aktensys` WHERE `id`=%d AND `creatorSID`='%s' LIMIT 1",
+        rid,
+        LuctusAktensysDBEscape(ply:SteamID())
+    )
+    LuctusAktensysDBQuery(query, function(data)
+        local owns = data and data[1] and tonumber(data[1].id) == rid
+        callback(owns and true or false)
+    end, function()
+        callback(false)
+    end)
 end
 
 hook.Add("PlayerSay","luctus_aktensys",function(ply,text,team)
@@ -99,25 +190,33 @@ net.Receive("luctus_aktensys_getply",function(len,ply)
     if not LuctusAktensysHasAccess(ply) then return end
     local steamid = net.ReadString()
     local jobcommand = net.ReadString()
-    net.Start("luctus_aktensys_getply")
-        local t = util.TableToJSON(LuctusAktensysGetPly(steamid,jobcommand))
-        local a = util.Compress(t)
-        net.WriteInt(#a,17)
-        net.WriteData(a,#a)
-    net.Send(ply)
-    hook.Run("LuctusAktensysGetPlayer",ply,rid)
+    LuctusAktensysGetPly(steamid,jobcommand,function(data)
+        net.Start("luctus_aktensys_getply")
+            local t = util.TableToJSON(data)
+            local a = util.Compress(t)
+            net.WriteInt(#a,17)
+            net.WriteData(a,#a)
+        net.Send(ply)
+        hook.Run("LuctusAktensysGetPlayer",ply,steamid)
+    end,function(err)
+        ply:PrintMessage(HUD_PRINTTALK, "ERROR LOADING REPORTS!")
+    end)
 end)
 
 net.Receive("luctus_aktensys_getreport",function(len,ply)
     if not LuctusAktensysHasAccess(ply) then return end
     local rid = net.ReadInt(32)
-    net.Start("luctus_aktensys_getreport")
-        local t = util.TableToJSON(LuctusAktensysGetReport(rid))
-        local a = util.Compress(t)
-        net.WriteInt(#a,17)
-        net.WriteData(a,#a)
-    net.Send(ply)
-    hook.Run("LuctusAktensysGetReport",ply,rid)
+    LuctusAktensysGetReport(rid,function(data)
+        net.Start("luctus_aktensys_getreport")
+            local t = util.TableToJSON(data)
+            local a = util.Compress(t)
+            net.WriteInt(#a,17)
+            net.WriteData(a,#a)
+        net.Send(ply)
+        hook.Run("LuctusAktensysGetReport",ply,rid)
+    end,function(err)
+        ply:PrintMessage(HUD_PRINTTALK, "ERROR LOADING REPORT!")
+    end)
 end)
 
 net.Receive("luctus_aktensys_save",function(len,ply)
@@ -129,30 +228,41 @@ net.Receive("luctus_aktensys_save",function(len,ply)
     local lenge = net.ReadInt(17)
     local data = net.ReadData(lenge)
     local fulltext = util.Decompress(data)
-    local ret = LuctusAktensysSaveReport(ply, steamid, name, jobname, summary, fulltext)
-    ply:PrintMessage(HUD_PRINTTALK, ret or "-")
+    LuctusAktensysSaveReport(ply, steamid, name, jobname, summary, fulltext, function(message)
+        ply:PrintMessage(HUD_PRINTTALK, message or "-")
+    end)
 end)
 
 net.Receive("luctus_aktensys_edit",function(len,ply)
     if not LuctusAktensysHasAccess(ply) then return end
     local rowid = net.ReadInt(32)
-    print("LuctusAktensysOwnsReport(ply,rowid)",LuctusAktensysOwnsReport(ply,rowid))
-    if not (LuctusAktensysIsAdmin(ply) or LuctusAktensysOwnsReport(ply,rowid)) then return end
     local lenge = net.ReadInt(17)
     local data = net.ReadData(lenge)
     local fulltext = util.Decompress(data)
     local addedText = "\n\n// Änderung von "..ply:Nick().." ("..ply:SteamID()..") am "..os.date("%d.%m.%Y %H:%M:%S").." //\n"..fulltext
-    local ret = LuctusAktensysEditReport(rowid,addedText)
-    ply:PrintMessage(HUD_PRINTTALK, ret or "-")
-    hook.Run("LuctusAktensysEdited",ply,rowid)
+    local function doEdit()
+        LuctusAktensysEditReport(rowid,addedText,function(message)
+            ply:PrintMessage(HUD_PRINTTALK, message or "-")
+            hook.Run("LuctusAktensysEdited",ply,rowid)
+        end)
+    end
+    if LuctusAktensysIsAdmin(ply) then
+        doEdit()
+        return
+    end
+    LuctusAktensysOwnsReport(ply,rowid,function(owns)
+        if not owns then return end
+        doEdit()
+    end)
 end)
 
 net.Receive("luctus_aktensys_delete",function(len,ply)
     if not LuctusAktensysHasAccess(ply) then return end
     if not LuctusAktensysIsAdmin(ply) then return end
     local rowid = net.ReadInt(32)
-    local ret = LuctusAktensysDeleteReport(rowid)
-    ply:PrintMessage(HUD_PRINTTALK, ret or "-")
+    LuctusAktensysDeleteReport(ply, rowid, function(message)
+        ply:PrintMessage(HUD_PRINTTALK, message or "-")
+    end)
 end)
 
 print("[luctus_aktensystem] sv loaded")
